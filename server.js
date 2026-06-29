@@ -1431,7 +1431,7 @@ function renderCourierPage() {
     \` : '<p class="muted">Геолокация пока не получена.</p>';
 
     return \`
-      <article class="request">
+      <article class="request" data-id="\${request.id}" data-status="\${request.status}">
         <div class="request-header">
           <div>
             <h3>Заявка #\${request.id}</h3>
@@ -1453,31 +1453,81 @@ function renderCourierPage() {
     \`;
   }
 
-  async function loadRequests() {
-    requestsEl.innerHTML = '<div class="notice">Загрузка...</div>';
+  function attachCopyListeners() {
+    requestsEl.querySelectorAll('.copy-link').forEach(button => {
+      if (button._copyAttached) return;
+      button._copyAttached = true;
+      button.addEventListener('click', async () => {
+        await copyText(button.dataset.link);
+        button.textContent = 'Скопировано';
+        setTimeout(() => { button.textContent = 'Скопировать ссылку'; }, 1500);
+      });
+    });
+  }
+
+  async function loadRequests(silent = false) {
+    if (!silent) {
+      requestsEl.innerHTML = '<div class="notice">Загрузка...</div>';
+    }
     try {
       const response = await fetch('/api/requests');
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Не удалось загрузить заявки');
-      requestsEl.innerHTML = data.requests.length
-        ? data.requests.map(renderRequest).join('')
-        : '<div class="empty-state"><div class="empty-icon">📍</div><strong>Заявок пока нет</strong><span class="muted">Создайте ссылку и отправьте её клиенту.</span></div>';
-      document.querySelectorAll('.copy-link').forEach(button => {
-        button.addEventListener('click', async () => {
-          await copyText(button.dataset.link);
-          button.textContent = 'Скопировано';
-          setTimeout(() => { button.textContent = 'Скопировать ссылку'; }, 1500);
-        });
+
+      const requests = data.requests;
+
+      if (requests.length === 0) {
+        requestsEl.innerHTML = '<div class="empty-state"><div class="empty-icon">📍</div><strong>Заявок пока нет</strong><span class="muted">Создайте ссылку и отправьте её клиенту.</span></div>';
+        return;
+      }
+
+      const existingEls = {};
+      requestsEl.querySelectorAll('article.request[data-id]').forEach(el => {
+        existingEls[el.dataset.id] = el;
       });
+
+      if (!requestsEl.querySelector('article.request')) {
+        requestsEl.innerHTML = '';
+      }
+
+      const newIdSet = new Set(requests.map(r => String(r.id)));
+      Object.keys(existingEls).forEach(id => {
+        if (!newIdSet.has(id)) existingEls[id].remove();
+      });
+
+      requests.forEach((request, index) => {
+        const id = String(request.id);
+        const existing = existingEls[id];
+
+        if (existing && existing.dataset.status === request.status) {
+          const siblings = [...requestsEl.children];
+          if (siblings.indexOf(existing) !== index) {
+            requestsEl.insertBefore(existing, requestsEl.children[index] || null);
+          }
+        } else {
+          const tmp = document.createElement('div');
+          tmp.innerHTML = renderRequest(request);
+          const newEl = tmp.firstElementChild;
+          if (existing) {
+            existing.replaceWith(newEl);
+          } else {
+            requestsEl.insertBefore(newEl, requestsEl.children[index] || null);
+          }
+        }
+      });
+
+      attachCopyListeners();
     } catch (error) {
-      requestsEl.innerHTML = \`<div class="notice error">\${error.message}</div>\`;
+      if (!silent) {
+        requestsEl.innerHTML = \`<div class="notice error">\${error.message}</div>\`;
+      }
     }
   }
 
   createLinkButton.addEventListener('click', createLink);
-  refreshButton.addEventListener('click', loadRequests);
-  loadRequests();
-  setInterval(loadRequests, 5000);
+  refreshButton.addEventListener('click', () => loadRequests(false));
+  loadRequests(false);
+  setInterval(() => loadRequests(true), 5000);
 </script>`);
 }
 
